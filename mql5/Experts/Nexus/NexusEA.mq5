@@ -30,6 +30,10 @@
 #include <Nexus/Strategies/DonchianBreakout.mqh>
 #include <Nexus/Strategies/SessionRangeBreakout.mqh>
 #include <Nexus/Strategies/VwapReversion.mqh>
+#include <Nexus/Strategies/SweepReversal.mqh>
+#include <Nexus/Strategies/MomentumPullback.mqh>
+#include <Nexus/Strategies/QuietRangeFade.mqh>
+#include <Nexus/Strategies/MonthEndFlow.mqh>
 
 //+------------------------------------------------------------------+
 //| Eingaben                                                          |
@@ -102,6 +106,54 @@ input double          InpC_SlAtrBuffer     = 0.5;        // Stop-Puffer hinter E
 input double          InpC_MinTargetAtr    = 1.0;        // Mindestabstand zum VWAP (x ATR)
 input bool            InpC_CloseAtEnd      = true;       // bei Session-Ende schliessen
 
+input group "=== Modul D: Sweep-Reversal (Krypto) ==="
+input bool            InpD_Enabled         = false;      // Modul D aktiv
+input string          InpD_Symbol          = "BTCUSD";   // Symbol
+input ENUM_TIMEFRAMES InpD_TF              = PERIOD_M15; // Timeframe
+input double          InpD_RiskPct         = 0.5;        // Risiko je Trade (%)
+input double          InpD_MinSweepAtr     = 0.10;       // Mindest-Ueberschreitung (x ATR)
+input double          InpD_MaxSweepAtr     = 1.00;       // max. Ueberschreitung, sonst Ausbruch (x ATR)
+input double          InpD_SlBufferAtr     = 0.30;       // Stop-Puffer hinter Sweep-Extrem (x ATR)
+input double          InpD_RR              = 2.0;        // Take-Profit = x Risiko
+input double          InpD_AdxMax          = 30.0;       // ueber diesem ADX kein Trade (0 = aus)
+input bool            InpD_RequireCloseBack = true;       // Schlusskurs muss zurueck unter/ueber Niveau
+
+input group "=== Modul E: Momentum-Pullback (Krypto) ==="
+input bool            InpE_Enabled         = false;      // Modul E aktiv
+input string          InpE_Symbol          = "BTCUSD";   // Symbol
+input ENUM_TIMEFRAMES InpE_TF              = PERIOD_M15; // Einstiegs-Timeframe
+input ENUM_TIMEFRAMES InpE_HTF             = PERIOD_H4;  // Trend-Timeframe (muss groesser sein)
+input double          InpE_RiskPct         = 0.5;        // Risiko je Trade (%)
+input int             InpE_HtfEmaPeriod    = 50;         // EMA-Periode auf dem Trend-TF
+input int             InpE_PullbackEma     = 20;         // EMA-Periode auf dem Einstiegs-TF
+input double          InpE_SlBufferAtr     = 0.5;        // Stop-Puffer (x ATR)
+input double          InpE_RR              = 2.5;        // Take-Profit = x Risiko
+input double          InpE_MinTrendSlopeAtr = 0.5;       // Mindest-EMA-Steigung (x ATR, 0 = aus)
+
+input group "=== Modul F: Quiet-Range-Fade (FX) ==="
+input bool            InpF_Enabled         = false;      // Modul F aktiv
+input string          InpF_Symbol          = "EURUSD";   // Symbol
+input ENUM_TIMEFRAMES InpF_TF              = PERIOD_M15; // Timeframe
+input double          InpF_RiskPct         = 0.5;        // Risiko je Trade (%)
+input int             InpF_QuietFromHour   = 1;          // ruhiges Fenster ab (Serverzeit, Stunde)
+input int             InpF_QuietToHour     = 7;          // ruhiges Fenster bis (Serverzeit, Stunde)
+input double          InpF_BbDeviation     = 2.0;        // Bollinger-Band-Abweichung
+input double          InpF_MaxOpenDistAtr  = 0.5;        // Trendtag-Filter: Abstand zur Tageseroeffnung
+input double          InpF_MaxAtrRatio     = 1.5;        // Volatilitaetsschub-Filter
+input bool            InpF_TargetMiddle    = true;       // Ziel = Mittelband statt Rendite-Vielfaches
+
+input group "=== Modul G: Month-End-Flow (FX) - spekulativ ==="
+input bool            InpG_Enabled         = false;      // Modul G aktiv
+input string          InpG_Symbol          = "EURUSD";   // Symbol
+input ENUM_TIMEFRAMES InpG_TF              = PERIOD_M15; // Timeframe
+input double          InpG_RiskPct         = 0.3;        // Risiko je Trade (%), niedriger wg. Unsicherheit
+input int             InpG_DaysBeforeEnd   = 2;          // aktive Handelstage vor Monatsende
+input int             InpG_EntryHour       = 15;          // Einstiegsfenster ab (Serverzeit, Stunde)
+input int             InpG_LookbackDays    = 10;         // Trendrichtung ueber wie viele Tage
+input double          InpG_SlAtrMult       = 1.5;        // Stop = x ATR
+input double          InpG_RR              = 2.0;        // Take-Profit = x Risiko
+input bool            InpG_FadeExtremeMonth = false;     // sehr starke Monate gegenlaeufig handeln
+
 //+------------------------------------------------------------------+
 //| Globale Objekte                                                   |
 //+------------------------------------------------------------------+
@@ -117,6 +169,10 @@ datetime        g_start_time = 0;
 #define MAGIC_OFFSET_A 1
 #define MAGIC_OFFSET_B 2
 #define MAGIC_OFFSET_C 3
+#define MAGIC_OFFSET_D 4
+#define MAGIC_OFFSET_E 5
+#define MAGIC_OFFSET_F 6
+#define MAGIC_OFFSET_G 7
 
 //+------------------------------------------------------------------+
 void AddModule(CStrategyBase *m)
@@ -170,6 +226,55 @@ bool BuildModules()
       c.SetSession(InpC_TradeFromMin, InpC_TradeToMin, InpC_CloseAtEnd);
       c.SetGroup(CSymbolUtils::GuessGroup(InpC_Symbol));
       AddModule(c);
+     }
+
+   //--- Modul D: Sweep-Reversal
+   if(InpD_Enabled)
+     {
+      CSweepReversal *d = new CSweepReversal(InpMagicBase + MAGIC_OFFSET_D,
+                                             InpD_Symbol, InpD_TF);
+      d.SetParams(14, InpD_MinSweepAtr, InpD_MaxSweepAtr, InpD_SlBufferAtr,
+                  InpD_RR, InpD_AdxMax, 14, InpD_RequireCloseBack);
+      d.SetRiskPct(InpD_RiskPct);
+      d.SetGroup(CSymbolUtils::GuessGroup(InpD_Symbol));
+      AddModule(d);
+     }
+
+   //--- Modul E: Momentum-Pullback
+   if(InpE_Enabled)
+     {
+      CMomentumPullback *e = new CMomentumPullback(InpMagicBase + MAGIC_OFFSET_E,
+                                                    InpE_Symbol, InpE_TF);
+      e.SetParams(InpE_HTF, InpE_HtfEmaPeriod, InpE_PullbackEma, 14, 45.0, 55.0,
+                  14, InpE_SlBufferAtr, InpE_RR, 6, InpE_MinTrendSlopeAtr);
+      e.SetRiskPct(InpE_RiskPct);
+      e.SetGroup(CSymbolUtils::GuessGroup(InpE_Symbol));
+      AddModule(e);
+     }
+
+   //--- Modul F: Quiet-Range-Fade
+   if(InpF_Enabled)
+     {
+      CQuietRangeFade *f = new CQuietRangeFade(InpMagicBase + MAGIC_OFFSET_F,
+                                               InpF_Symbol, InpF_TF);
+      f.SetParams(20, InpF_BbDeviation, 14, 0.5, InpF_MaxOpenDistAtr,
+                  InpF_MaxAtrRatio, 50, 0.6, 2.5, InpF_TargetMiddle, 1.5);
+      f.SetRiskPct(InpF_RiskPct);
+      f.SetSession(InpF_QuietFromHour * 60, InpF_QuietToHour * 60, true);
+      f.SetGroup(CSymbolUtils::GuessGroup(InpF_Symbol));
+      AddModule(f);
+     }
+
+   //--- Modul G: Month-End-Flow (spekulativ)
+   if(InpG_Enabled)
+     {
+      CMonthEndFlow *g = new CMonthEndFlow(InpMagicBase + MAGIC_OFFSET_G,
+                                           InpG_Symbol, InpG_TF);
+      g.SetParams(InpG_DaysBeforeEnd, InpG_EntryHour, 0, InpG_LookbackDays,
+                  14, InpG_SlAtrMult, InpG_RR, InpG_FadeExtremeMonth, 2.0);
+      g.SetRiskPct(InpG_RiskPct);
+      g.SetGroup(CSymbolUtils::GuessGroup(InpG_Symbol));
+      AddModule(g);
      }
 
    return(ArraySize(g_modules) > 0);

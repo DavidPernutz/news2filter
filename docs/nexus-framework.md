@@ -42,7 +42,11 @@ mql5/
     └── Strategies/
         ├── DonchianBreakout.mqh      Modul A – Krypto (BTC, M15)
         ├── SessionRangeBreakout.mqh  Modul B – FX (EURUSD, M15)
-        └── VwapReversion.mqh         Modul C – Index (US100, M5)
+        ├── VwapReversion.mqh         Modul C – Index (US100, M5)
+        ├── SweepReversal.mqh         Modul D – Krypto (BTC, M15)
+        ├── MomentumPullback.mqh      Modul E – Krypto (BTC, M15)
+        ├── QuietRangeFade.mqh        Modul F – FX (EURUSD, M15)
+        └── MonthEndFlow.mqh          Modul G – FX (EURUSD, M15) – spekulativ
 ```
 
 ### Zuständigkeiten
@@ -171,11 +175,20 @@ ist das Journal automatisch aus.
 
 ---
 
-## Die drei Start-Module
+## Die sieben Module
 
-Alle drei sind **Starthypothesen, keine validierten Edges.** Die Defaults sind
+Alle sind **Starthypothesen, keine validierten Edges.** Die Defaults sind
 bewusst runde, nicht optimierte Zahlen. Ob sie funktionieren, entscheidet dein
-Backtest – nicht die Plausibilität der Idee.
+Backtest – nicht die Plausibilität der Idee, und schon gar nicht dieser Text.
+Marktdaten stehen in dieser Umgebung nicht zur Verfügung (Netzwerk-Policy
+blockt Binance/Coinbase/Kraken), es konnte also **nichts davon empirisch
+geprüft werden.** Siehe unten „Was funktioniert – wie du es selbst prüfst".
+
+Jedes Paar A/D und B/F ist bewusst **gegenläufig** konstruiert: gleiche
+Grundidee, entgegengesetzte Seite. Wenn beide Seiten für sich einen Edge
+haben, sollten ihre Tagesergebnisse gering oder sogar negativ korreliert
+sein – das ist der wertvollste Fall für ein Portfolio, weil sich
+Verlustphasen dann gegenseitig abfedern statt sich zu addieren.
 
 ### Modul A – Donchian-Breakout (BTC, M15)
 
@@ -199,6 +212,84 @@ bloßes Berühren reicht nicht. Ziel ist der VWAP.
 Entscheidend ist auch hier nicht der VWAP, sondern der ADX-Regimefilter: An
 Trendtagen läuft der Preis am Band entlang, statt umzukehren. Ohne den Filter
 ist das Modul ein Verlustautomat.
+
+### Modul D – Sweep-Reversal (BTC, M15) – Gegenstück zu A
+
+Fehlausbruch über das Vortageshoch/-tief: Das Niveau wird kurz überschritten,
+der Preis schließt wieder darunter/darüber. Effekt-Grundlage: Stop-Cluster an
+sichtbaren Niveaus (Vortageshoch/-tief) existieren nachweisbar – das ist der
+strukturell ehrlichste Teil der „Liquidity"-Erzählung. Alles darüber hinaus
+(Zonen, Orderblocks, „Smart Money"-Konzepte) ist Interpretation ohne
+belastbare Datengrundlage und bewusst **nicht** nachgebaut.
+
+Die kritische Unterscheidung ist Sweep vs. echter Ausbruch: `MinSweepAtr` und
+`MaxSweepAtr` grenzen ein, wie weit die Überschreitung gehen darf, bevor es
+kein Fehlausbruch mehr ist, sondern ein echter – und gegen einen echten
+Ausbruch zu handeln ist teuer.
+
+### Modul E – Momentum-Pullback (BTC, M15/H4) – anderes Timing als A
+
+Trendrichtung aus einem höheren Timeframe (Standard H4), Einstieg im
+Rücksetzer statt am Ausbruch. Zeitreihen-Momentum – dass Renditen über
+mittlere Horizonte positiv autokorreliert sind – gehört zu den am breitesten
+dokumentierten Marktanomalien und ist in Krypto historisch besonders
+ausgeprägt.
+
+Der Vorteil gegenüber dem Ausbruchs-Einstieg (Modul A) ist nicht eine höhere
+Trefferquote, sondern ein deutlich engerer Stop, weil der Einstieg nahe am
+Referenzpunkt liegt statt am Extrem. Der Preis dafür: Trends, die ohne
+Rücksetzer durchlaufen, werden verpasst.
+
+### Modul F – Quiet-Range-Fade (EURUSD, M15) – Gegenstück zu B
+
+Bollinger-Band-Fade in den ruhigen Stunden (Standard: Asien-Session, endet vor
+London-Eröffnung). Effekt-Grundlage: Der Intraday-Volatilitätsverlauf von
+FX-Majors – ruhig in Asien, Sprung zur London-Eröffnung – ist eine der
+stabilsten empirischen Regelmäßigkeiten überhaupt. In der ruhigen Phase fehlt
+gerichteter Orderflow, Ausschläge laufen eher zurück als weiter.
+
+Der Trendtag-Filter (`MaxOpenDistAtr`) ist hier wichtiger als die Bänder
+selbst: Läuft ausnahmsweise doch ein Trend oder fällt eine Nachricht in die
+ruhige Phase, ist Fade genau die falsche Seite.
+
+### Modul G – Month-End-Flow (EURUSD, M15) – spekulativ
+
+Die spekulativste der vier Erweiterungen, deshalb niedrigerer Default-Risiko-
+Prozentsatz. Grundidee: Große institutionelle Anleger rebalancen ihre
+FX-Absicherungen überwiegend zum Monatsende, dokumentiert vor allem für das
+WM/Reuters-Fixing (16:00 UK-Zeit) an den letzten 1–2 Handelstagen des Monats.
+Als einziges Modul hier kommt die Ursache aus einem Kalendertermin, nicht aus
+einem Chartmuster – entsprechend kein tägliches Setup, sondern gezielt wenige
+Tage im Monat.
+
+Der Effekt ist akademisch für institutionelle Fixing-Fenster belegt; ob er bei
+Retail-Spread und -Latenz nach Kosten übrig bleibt, ist offen. Vor jedem
+Live-Einsatz zuerst separat prüfen, ob die historischen Monatsend-Tage im
+Backtest überhaupt eine erkennbare Drift zeigen – sonst nicht aktivieren.
+
+---
+
+## Was funktioniert – wie du es selbst prüfst
+
+Diese Session hatte keinen Zugriff auf Kursdaten (die Netzwerk-Policy blockt
+Binance-, Coinbase- und Kraken-APIs) und keinen MT5 Strategy Tester. Jede
+Aussage „Modul X funktioniert" wäre deshalb erfunden. Was stattdessen zählt:
+
+1. **Jedes Modul einzeln** im Strategy Tester auf seinem Ziel-Symbol/TF,
+   mind. 2–3 Jahre Historie, „Every tick based on real ticks", realer Spread
+   und Kommission des eigenen Brokers.
+2. **Walk-Forward statt Ein-Fenster-Optimierung**: Parameter auf Zeitraum A
+   optimieren, Ergebnis auf dem *nie gesehenen* Zeitraum B bewerten. Springen
+   die optimalen Parameter von Fenster zu Fenster stark, ist es kein Edge,
+   sondern Rauschen, das an die Vergangenheit angepasst wurde.
+3. **Kennzahlen, die zählen**: Profit Factor, Anzahl Trades (zu wenige ⇒
+   Zufall nicht ausschließbar), Max Drawdown, und ob das Ergebnis von wenigen
+   Ausreißer-Trades getragen wird oder von der Masse der Trades.
+4. Erst was das übersteht, kommt einzeln auf Demo (siehe „Arbeitsweise" oben).
+
+Ein Modul, das in diesem Prozess durchfällt, ist keine verschwendete Arbeit –
+es ist das Ergebnis. Die Mehrzahl der sieben wird das wahrscheinlich tun; das
+ist normal und kein Zeichen für einen Fehler im Framework.
 
 ---
 
