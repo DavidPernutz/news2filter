@@ -26,6 +26,7 @@
 #include <Nexus/RiskManager.mqh>
 #include <Nexus/Executor.mqh>
 #include <Nexus/Journal.mqh>
+#include <Nexus/Stats.mqh>
 #include <Nexus/StrategyBase.mqh>
 #include <Nexus/Strategies/DonchianBreakout.mqh>
 #include <Nexus/Strategies/SessionRangeBreakout.mqh>
@@ -57,6 +58,11 @@ input bool            InpAllowMultiPerSym  = false;      // mehrere Positionen j
 input group "=== Ausfuehrung ==="
 input int             InpMaxRetries        = 3;          // Order-Wiederholungen
 input int             InpSlippagePoints    = 20;         // erlaubte Abweichung (Points)
+
+input group "=== Optimierungs-Kriterium (nur bei Optimize-Lauf mit 'Custom max') ==="
+input int             InpOptMinTrades      = 30;         // unter dieser Trade-Anzahl: Score = 0
+input double          InpOptMinProfitFactor = 1.2;       // unter diesem PF: Score = 0
+input double          InpOptMaxDdPct       = 20.0;       // ueber diesem Drawdown: Score = 0
 
 input group "=== Modul A: Donchian-Breakout (Krypto) ==="
 input bool            InpA_Enabled         = false;      // Modul A aktiv
@@ -413,5 +419,56 @@ void OnTick()
       last_panel = TimeCurrent();
       UpdatePanel();
      }
+  }
+
+//+------------------------------------------------------------------+
+//| Automatisches Optimierungs-Kriterium                              |
+//+------------------------------------------------------------------+
+//  Wird NUR im Tester aufgerufen, nach jedem einzelnen Optimierungs-
+//  Durchlauf. Zweck: Ohne diese Funktion sortiert der MT5-Optimizer per
+//  Default nach Netto-Gewinn ("Balance") - dabei landen die
+//  ueberangepassten Ausreisser (wenige Trades, riesiger Drawdown, ein
+//  Gluecks-Trade traegt alles) ganz oben, und man muesste jeden
+//  einzelnen der oft tausenden Durchlaeufe von Hand aufmachen, um das
+//  zu bemerken.
+//
+//  Mit dieser Funktion UND der Einstellung "Custom max" im Reiter
+//  "Einstellungen" des Testers (Feld "Optimierung") sortiert der
+//  Optimizer stattdessen nach CStats::RobustnessScore(): Kandidaten
+//  mit zu wenigen Trades, zu schwacher Profit Factor oder zu hohem
+//  Drawdown werden automatisch auf 0 gesetzt und fallen ans Ende der
+//  Ergebnisliste. Uebrig bleiben nur die Durchlaeufe, die es ueberhaupt
+//  wert sind, sich manuell anzusehen.
+//
+//  Ersetzt NICHT die eigentliche Validierung (Walk-Forward, Demo) -
+//  filtert nur die offensichtlichen Fehlschlaege automatisch heraus,
+//  bevor ueberhaupt ein Mensch draufschaut.
+//+------------------------------------------------------------------+
+double OnTester()
+  {
+   if(ArraySize(g_modules) == 0)
+      return(0.0);
+
+   ulong magics[];
+   ArrayResize(magics, ArraySize(g_modules));
+   for(int i = 0; i < ArraySize(g_modules); i++)
+      magics[i] = g_modules[i].Magic();
+
+   SRunStats stats;
+   if(!CStats::Compute(0, TimeCurrent() + 86400, magics, stats))
+      return(0.0);
+
+   double score = CStats::RobustnessScore(stats, InpOptMinTrades,
+                                          InpOptMinProfitFactor, InpOptMaxDdPct);
+
+   //--- Landet im Optimierungs-Report als eigene Spalte "Custom" -
+   //--- damit bei einem 0.0-Score direkt sichtbar ist, welches
+   //--- Mindestkriterium gerissen wurde, statt nur "Score=0" zu sehen.
+   if(score <= 0.0)
+      PrintFormat("[OnTester] Score=0 | Trades=%d (min %d) PF=%.2f (min %.2f) DD=%.2f%% (max %.2f%%) NettoGewinn=%.2f",
+                  stats.trades, InpOptMinTrades, stats.profit_factor, InpOptMinProfitFactor,
+                  stats.max_dd_pct, InpOptMaxDdPct, stats.net_profit);
+
+   return(score);
   }
 //+------------------------------------------------------------------+

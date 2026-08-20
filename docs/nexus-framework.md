@@ -293,6 +293,74 @@ ist normal und kein Zeichen für einen Fehler im Framework.
 
 ---
 
+## Die Prüfung automatisieren statt jedes Mal von Hand
+
+Von Hand heißt hier konkret: nach jedem Optimierungslauf jeden einzelnen
+Report öffnen, oder nach ein paar Demo-Wochen den Journal-CSV manuell
+durchscrollen. Beides lässt sich durch feste, einmal programmierte
+Mindestkriterien ersetzen – **ersetzt nicht** die Entscheidung, ein Modul auf
+Demo/Live zu schalten, filtert aber die offensichtlichen Fehlschläge heraus,
+bevor überhaupt ein Mensch draufschaut.
+
+### Beim Optimieren: `OnTester()`
+
+`NexusEA.mq5` implementiert `OnTester()`, das nach jedem einzelnen
+Optimierungsdurchlauf `CStats::RobustnessScore()` (`Include/Nexus/Stats.mqh`)
+berechnet – Punktzahl 0, sobald eine der drei Schwellen reißt:
+
+| Input | Prüft |
+|---|---|
+| `InpOptMinTrades` (Default 30) | zu wenige Trades ⇒ Zufall nicht ausschließbar |
+| `InpOptMinProfitFactor` (Default 1.2) | Profit Factor unter der Schwelle |
+| `InpOptMaxDdPct` (Default 20 %) | Drawdown über der Schwelle |
+
+Damit das greift, im Tester unter **Einstellungen → Optimierung** auf
+**„Custom max"** stellen. Der MT5-Optimizer sortiert dann nicht mehr nach
+rohem Nettogewinn – wo die überangepassten Ausreißer mit wenigen Trades und
+großem Drawdown ganz oben landen – sondern nach diesem Score. Alles mit
+Score 0 ist automatisch aussortiert; ein Blick lohnt sich nur noch für den
+Rest.
+
+Bewusst **ohne** `TesterStatistics()`: Die genaue Schreibweise der
+`ENUM_STATISTICS`-Konstanten lässt sich hier ohne Compiler nicht verifizieren
+– ein Tippfehler darin wäre ein Kompilierfehler, der erst beim Nutzer
+auffällt. Die Kennzahlen werden deshalb direkt aus dem Deal-Verlauf
+rekonstruiert.
+
+### Auf Demo/Live: `scripts/analyze_journal.py`
+
+Dieselbe Prüfschwelle, angewendet auf `<instanz>_daily.csv` aus dem
+Journal – damit „läuft es gerade sinnvoll" eine automatische Ja/Nein-Antwort
+ist statt eines Gefühls:
+
+```bash
+python3 scripts/analyze_journal.py nexus1_daily.csv --min-trades 30 --min-pf 1.2 --max-dd 20
+```
+
+Ausgabe: eine Scorecard je Modul (Trades, Netto-PnL, Profit Factor, Max
+Drawdown, PASS/FAIL mit Begründung) und die Korrelationsmatrix zwischen den
+Modulen – die Kennzahl, die entscheidet, ob ein Portfolio aus mehreren
+Modulen den Drawdown wirklich glättet oder nur dieselbe Wette verdoppelt.
+Exit-Code 1, sobald mindestens ein Modul durchfällt – einbaubar in einen
+Cron-Job, der nur bei einem echten Problem eine Nachricht schickt, statt dass
+man die Datei jeden Tag von Hand öffnet.
+
+Die Datei liegt im MT5-Datenordner unter `MQL5/Files/Nexus/`; sie einmal
+täglich (oder vor jeder Prüfung) an einen Ort kopieren/syncen, von dem aus
+das Skript ohne MT5-Zugriff laufen kann – das Skript selbst braucht weder
+Netzwerk noch MetaTrader.
+
+### Was das nicht ersetzt
+
+Beide Automatisierungen sind Fleißarbeit-Filter, kein Ersatz für die
+Entscheidung selbst. Sie beantworten „ist das offensichtlich noch nicht
+reif" – nicht „ist das ein echter Edge, der auch in fünf Jahren noch trägt".
+Walk-Forward-Stabilität (springen die optimalen Parameter von Fenster zu
+Fenster?) und der Vergleich Backtest-Zahlen gegen echte Demo-Erfahrung
+bleiben etwas, das ein Mensch beurteilt.
+
+---
+
 ## Fallstricke
 
 **Serverzeit ≠ deine Ortszeit.** Alle Session-Fenster laufen in Broker-
